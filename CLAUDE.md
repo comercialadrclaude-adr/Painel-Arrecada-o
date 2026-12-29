@@ -1,5 +1,8 @@
 # Regras do repositório
 
+- Endereço oficial do painel: https://comercialadrclaude-adr.github.io/painel-arrecada-o/ (este repositório, `comercialadrclaude-adr/Painel-Arrecada-o`).
+  O antigo `raniere3000-tech/arrecada-o` não recebe mais mudanças.
+
 - **Toda atualização muda a versão do site.** Em `index.html`, aumente `VERSAO_SITE` (ex.: `"v1-20261020"` →
   `"v2-AAAAMMDD"`, com a data do dia) e o `?v=` de todos os arquivos `assets/` carregados pela página, para o mesmo valor
   (um teste confere). O selo do cabeçalho vem de `VERSAO_SITE`. A mensagem do commit começa com essa versão (ex.: `v2: ...`).

@@ -4,6 +4,8 @@ Painel da arrecadação diária nos moldes do painel de faturamento: abre no nav
 arrecadação no próprio computador e reproduz o relatório do Power BI **Diário Arrecadação V4**. Nenhum arquivo é enviado
 para a internet: tudo é processado no navegador.
 
+**Endereço do painel:** <https://comercialadrclaude-adr.github.io/painel-arrecada-o/>
+
 ## Navegação
 
 - **Executivo** (acompanhamento e resultado): Resumo, Subcategoria, Perfil de pagamento, Cidades, Escada, One page (folha de
