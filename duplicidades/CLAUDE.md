@@ -36,7 +36,7 @@ Pasta **Duplicidades** (dentro da pasta principal da arrecadação), com as subp
 
 - **Descontos:** o painel usa só o .xlsx mais recente (`lastModified`) que tenha as colunas obrigatórias (`OBRIG_DESC`). Um mais recente com outro layout é pulado e listado na aba Dados. O arquivo real (`desconto (23).xlsx`, aba Query1) tem 43.683 linhas, de out/24 a nov/26, da empresa toda.
 - **Cadastro:** todos os .xlsx são lidos. `Cadastro_Interior.xlsx` (aba Planilha1, 83.984 matrículas, SUPERINTENDENCIA = LAGOS) e `Cadastro_Leste.xlsx` (aba Query1, 241.541 matrículas, LESTE). 24 colunas, uma linha por matrícula. A superintendência vem da coluna, não do nome do arquivo. **LAGOS = Interior** (pedido do usuário: chamar sempre de Interior).
-- **Cruzamento:** CHAVE_LIGACAO do cadastro (`56-100607450`) = `EMP_CODIGO-NUM_LIGACAO` dos descontos. Os prefixos 56 e 57 são da matrícula (57 = "RIO DE JANEIRO - A", no Leste). O worker guarda do cadastro só as matrículas que aparecem nos descontos.
+- **Cruzamento:** CHAVE_LIGACAO do cadastro (`56-100000001`) = `EMP_CODIGO-NUM_LIGACAO` dos descontos. Os prefixos 56 e 57 são da matrícula (57 = "RIO DE JANEIRO - A", no Leste). O worker guarda do cadastro só as matrículas que aparecem nos descontos.
 - **Fora das superintendências:** 84% dos lançamentos (36.097, R$ 150,9 mi) são de outras superintendências. Decisão do usuário: continuam lidos, mas ignorados por enquanto; só aparecem na aba Dados (quantidade e o que dariam pelas mesmas regras).
 - **Empresa (EMP_CODIGO):** o usuário não sabe o nome dos códigos 3, 56 e 57; fica só no CSV.
 
@@ -81,7 +81,7 @@ Pasta **Duplicidades** (dentro da pasta principal da arrecadação), com as subp
 
 ## Valores de referência (arquivos reais de 09/11/2026, regra da v1.2)
 
-Base: 6.932 lançamentos, R$ 16.071.966,08, 5.304 matrículas. 500 matrículas com duplicidade; 766 lançamentos a mais em 549 descontos repetidos; R$ 2.715.591,31. Nível 1: 302 descontos repetidos, 433 lançamentos a mais, R$ 1.748.203,83. Nível 2: 84, 85, R$ 181.871,16. Nível 3: 163, 248, R$ 785.516,32. Alerta: 47 descontos, 46 matrículas. A verificar: 335 matrículas, 341 casos. Interior: 139 matrículas, 155 descontos repetidos (82 + 26 + 47), 235 lançamentos a mais, R$ 748.708,94, alerta 10, a verificar 93. Exemplos conferidos: matrícula 103447593 (out/26) = nível 3, 14 lançamentos, 13 a mais, R$ 37.304,22; 101774763 (ago/26) = 3 a mais.
+Base: 6.932 lançamentos, R$ 16.071.966,08, 5.304 matrículas. 500 matrículas com duplicidade; 766 lançamentos a mais em 549 descontos repetidos; R$ 2.715.591,31. Nível 1: 302 descontos repetidos, 433 lançamentos a mais, R$ 1.748.203,83. Nível 2: 84, 85, R$ 181.871,16. Nível 3: 163, 248, R$ 785.516,32. Alerta: 47 descontos, 46 matrículas. A verificar: 335 matrículas, 341 casos. Interior: 139 matrículas, 155 descontos repetidos (82 + 26 + 47), 235 lançamentos a mais, R$ 748.708,94, alerta 10, a verificar 93. Exemplos conferidos: matrícula (matrícula A) (out/26) = nível 3, 14 lançamentos, 13 a mais, R$ 37.304,22; (matrícula B) (ago/26) = 3 a mais.
 
 ## Como validar uma mudança
 
