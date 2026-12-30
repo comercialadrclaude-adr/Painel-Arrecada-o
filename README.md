@@ -37,9 +37,8 @@ para a internet: tudo é processado no navegador.
 
 ## Como usar
 
-1. Abra o site e clique em **📁 Conectar pasta**. Escolha a pasta da arrecadação; as subpastas também são lidas.
-2. No Chrome e no Edge a pasta fica lembrada: nas próximas visitas basta clicar em qualquer lugar da página.
-   **↻ Atualizar** relê a pasta depois que o arquivo do dia for trocado.
+1. Conecte a pasta uma vez na Central de links (veja abaixo) e abra o painel pelo link dela; as subpastas também são lidas.
+2. **↻ Atualizar** relê a pasta depois que o arquivo do dia for trocado.
 3. Use os filtros do cabeçalho (Superintendência, Cidade, Subcategoria, Mês — de vários meses: as telas de um mês usam o mais recente marcado) e os botões de **dias úteis**.
 4. **Arrecadação / Duplicidade de descontos** troca de painel (o de duplicidade de descontos é o painel de duplicidade de descontos (v1.2), em `duplicidades/index.html`,
    aberto dentro deste: lê a pasta **Duplicidades** da pasta principal, com as subpastas Descontos e Cadastro, que não entram na
@@ -49,6 +48,17 @@ para a internet: tudo é processado no navegador.
    A aba **Dados** explica todos os cálculos. Essas abas não entram no PDF.
 
 Os CSVs já lidos ficam guardados no navegador: na atualização do dia, só o arquivo diário é lido de novo.
+
+## Pasta conectada na Central de links
+
+O painel não tem botão de conectar pasta. A pasta é conectada uma vez, na [Central de links](https://comercialadrclaude-adr.github.io/Central-Comercial/), e vale para todos os painéis do mesmo endereço (Chrome ou Edge).
+
+- **Onde fica:** IndexedDB `aguas_central_pasta` (versão 1), loja `pasta`, chave `raiz`. Não mude esses nomes. A pasta que o painel guardava antes só é usada quando a Central não tem nenhuma.
+- **Qual pasta é lida:** a subpasta com "Arrecadação" no nome; a Duplicidade de descontos usa a pasta **Duplicidades** dentro dela. A busca olha só o nome das pastas, até 3 níveis abaixo da conectada, e ignora as que começam com ponto. Sem achar, lê a pasta toda.
+- **Permissão:** com "Permitir em todas as visitas" a pasta abre sozinha. Sem isso, aparece o botão "Carregar a pasta", e o primeiro clique em qualquer lugar também carrega.
+- **Data embaixo do nome:** a data de modificação do arquivo mais recente entre os carregados.
+- **Gravação:** o `ajustes_arrecadacao.json` só é gravado nessa subpasta, com uma segunda permissão pedida na hora de salvar. Se ela não for achada, os ajustes ficam no navegador.
+- **Código:** `assets/pasta-do-painel.js`, igual em todos os repositórios de painéis. Ao mudar, copie para os outros.
 
 ## Arquivos da pasta
 

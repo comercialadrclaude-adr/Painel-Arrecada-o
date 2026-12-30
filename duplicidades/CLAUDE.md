@@ -71,7 +71,7 @@ Pasta **Duplicidades** (dentro da pasta principal da arrecadação), com as subp
 
 - **Worker inline** (`<script type="text/plain" id="worker-src">`): leitor de .xlsx próprio, copiado do painel de economias (zip com zip64, `DecompressionStream`, XML em fluxo por `</row>`). `lerDescontos()` devolve typed arrays por lançamento (`emp, mat, zona, ref, dt, log, ano, usr, vav, desc, tot, pct, ok`); `dt` em ms com o horário "de parede" (UTC, sem fuso). `lerCadastro()` devolve `keys, nomes, sup, cid` só das matrículas com desconto.
 - **Página:** `separa()` divide os arquivos pelas subpastas; `derive()` calcula uma vez os grupos sobre a base inteira (`dups`, `al`, `ver`, `recRep`, `recG`); os filtros só selecionam grupos (`okDup`, `okAl`, `okVer`, `okRec`). `calcula()` monta o Resumo.
-- **Armazenamento:** IndexedDB `painel-duplicidade-descontos`, store `dados`, chaves `atual` (resultado do worker, `formato: 1`) e `pasta` (handle da File System Access API). Sem `showDirectoryPicker` (Firefox/Safari), usa `<input webkitdirectory>`.
+- **Armazenamento:** IndexedDB `painel-duplicidade-descontos`, store `dados`, chaves `atual` (resultado do worker, `formato: 1`) e `pasta` (handle antigo, só reserva). A pasta vem da Central de links (`../assets/pasta-do-painel.js`, painel `duplicidades`); dentro da Arrecadação os arquivos chegam por mensagem.
 
 ## Layout
 
