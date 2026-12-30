@@ -288,7 +288,7 @@ th,td{padding:4px 7px;text-align:center;white-space:nowrap}
 .bloco .tab-alinhada tr.forte td:first-child{background:var(--tint)}
 .semdados{padding:30px 10px;text-align:center;color:var(--azul-claro)}
 /* dentro do painel de Arrecadação: a pasta vem da pasta principal (subpasta Duplicidades); sem os botões de pasta */
-body.embutido #btnFolder,body.embutido #btnUpdate,body.embutido #btnClear,body.embutido .header-badge,body.embutido .header-linha h1{display:none!important}
+body.embutido #pastaCentral,body.embutido #btnUpdate,body.embutido #btnClear,body.embutido .header-badge,body.embutido .header-linha h1{display:none!important}
 body.embutido .header-exec{border-radius:10px;padding:6px 14px}
 body.embutido .acoes{margin-top:2px}
 /* página inteira e nada rolando para o lado: tabelas e gráficos cabem no quadro (texto e títulos quebram linha) */
@@ -351,11 +351,9 @@ pre.pasta{background:var(--cinza);border:1px solid var(--linha);border-radius:8p
       <p class="status" id="status">Nenhuma base carregada</p>
     </div>
     <div class="acoes">
-      <button class="btn-top primary" id="btnFolder" type="button">📁 Conectar pasta</button>
-      <button class="btn-top" id="btnUpdate" type="button" hidden>↻ Atualizar</button>
-      <span class="fonte" id="fonte">Nenhuma pasta conectada.</span>
+      <button class="btn-top primary" id="btnUpdate" type="button" data-pasta-atualizar hidden>↻ Atualizar</button>
+      <span class="fonte" id="fonte">Lê a pasta conectada na Central de links.</span>
       <button class="btn-top quiet" id="btnClear" type="button" hidden style="margin-left:auto">Apagar dados do navegador</button>
-      <input type="file" id="inFolder" webkitdirectory multiple hidden>
     </div>
     <div class="progresso" id="progresso" hidden role="status" aria-live="polite">
       <div class="prog-linha"><div class="barra"><div class="barra-fill" id="barraFill"></div></div><b id="statusPct">0%</b><span id="statusTexto">Preparando…</span></div>
@@ -386,12 +384,12 @@ pre.pasta{background:var(--cinza);border:1px solid var(--linha);border-radius:8p
 
 <main>
   <section class="inicio" id="empty">
-    <h2>Conecte a pasta para começar</h2>
+    <h2>Como usar</h2>
     <p>O painel lê os arquivos .xlsx direto do seu computador. Nada é enviado para a internet: os dados ficam guardados só neste navegador.</p>
     <ol>
-      <li>Clique em 📁 Conectar pasta e escolha a pasta <b>Painel Análise de Descontos</b> (a cópia do OneDrive sincronizada no seu computador).</li>
+      <li>A pasta é conectada uma vez só, na <b>Central de links</b>. O painel acha nela a pasta <b>Duplicidades</b> (ou <b>Painel Análise de Descontos</b>) e lê só ela.</li>
       <li>A pasta precisa ter as duas subpastas abaixo. Da subpasta Descontos, o painel usa só o arquivo mais recente; da subpasta Cadastro, lê todos.</li>
-      <li>Nas próximas vezes, no Chrome ou no Edge, é só clicar em ↻ Atualizar. Em outros navegadores, escolha a pasta de novo.</li>
+      <li>Trocou os arquivos? Clique em ↻ Atualizar. Funciona no Chrome e no Edge.</li>
     </ol>
     <pre class="pasta">Painel Análise de Descontos/
   Descontos/   exportação de descontos (.xlsx)
@@ -512,6 +510,7 @@ pre.pasta{background:var(--cinza);border:1px solid var(--linha);border-radius:8p
 </main>
 <div class="dica" id="dica" hidden></div>
 
+<script src="../assets/pasta-do-painel.js?v=1.13"></script>
 <script type="text/plain" id="worker-src">
 const norm = s => String(s == null ? '' : s).normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().toUpperCase().replace(/\s+/g,'_');
 const str = v => v == null ? '' : String(v).trim();
@@ -916,7 +915,7 @@ self.onmessage = async ev => {
 </script>
 
 <script>
-const VERSAO_SITE = 'v1.12';
+const VERSAO_SITE = 'v1.13';
 const $ = s => document.querySelector(s);
 $('#versao').textContent = VERSAO_SITE;
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -962,7 +961,7 @@ function progErro(titulo, nota){
   const p = $('#progresso'); p.hidden = false; p.classList.add('erro');
   $('#statusTexto').textContent = titulo; $('#statusNota').textContent = nota || '';
 }
-function bloqueia(sim){ rodando = sim; ['#btnFolder', '#btnUpdate', '#btnClear'].forEach(id => { $(id).disabled = sim; }); }
+function bloqueia(sim){ rodando = sim; ['#btnUpdate', '#btnClear'].forEach(id => { $(id).disabled = sim; }); }
 function toast(msg){ const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), 3200); }
 
 /* ---------- armazenamento no navegador ---------- */
@@ -983,7 +982,6 @@ async function idbDo(mode, fn){
 const idbSave = v => idbDo('readwrite', s => s.put(v, 'atual'));
 const idbLoad = () => idbDo('readonly', s => s.get('atual'));
 const idbClear = () => idbDo('readwrite', s => { s.delete('pasta'); return s.delete('atual'); });
-const idbSavePasta = h => idbDo('readwrite', s => s.put(h, 'pasta'));
 const idbLoadPasta = () => idbDo('readonly', s => s.get('pasta'));
 
 /* ---------- leitura ---------- */
@@ -1040,14 +1038,10 @@ async function lerArquivos(lista, origem){
 }
 
 let pasta = null;
-const temPicker = 'showDirectoryPicker' in window;
 function mostraFonte(){
   const base = R ? ` Base: <b>${esc(R.desc.arquivo)}</b>, modificado em ${localTxt(R.desc.modificado)}.` : '';
-  $('#fonte').innerHTML = (document.body.classList.contains('embutido') ? '📁 Pasta <b>Duplicidades</b> da pasta do painel de Arrecadação.' : pasta ? `📁 <b>${esc(pasta.name)}</b>.` : temPicker ? 'Nenhuma pasta conectada.' : 'Este navegador não lembra a pasta: escolha de novo para atualizar.') + base;
+  $('#fonte').innerHTML = (document.body.classList.contains('embutido') ? '📁 Pasta <b>Duplicidades</b> da pasta do painel de Arrecadação.' : pasta ? `📁 <b>${esc(pasta.name)}</b>.` : 'Lê a pasta conectada na Central de links.') + base;
   $('#btnUpdate').hidden = !pasta;
-  $('#btnUpdate').classList.toggle('primary', !!pasta);
-  $('#btnFolder').classList.toggle('primary', !pasta);
-  $('#btnFolder').textContent = pasta || R ? '📁 Trocar pasta' : '📁 Conectar pasta';
   $('#btnClear').hidden = !R && !pasta;
   $('#status').textContent = R ? `Lido em ${localTxt(R.meta.lidoEm)}` : 'Nenhuma base carregada';
 }
@@ -1060,30 +1054,17 @@ async function coletaXlsx(dir, out, caminho = ''){
 }
 async function lePasta(h){
   if (rodando) return;
-  try {
-    if ((await h.queryPermission({ mode: 'read' })) !== 'granted' && (await h.requestPermission({ mode: 'read' })) !== 'granted'){
-      progErro('O acesso à pasta não foi liberado.', 'Clique em ↻ Atualizar e permita a leitura quando o navegador perguntar.'); return;
-    }
     prog(true, 'Lendo a pasta…', `Procurando os arquivos .xlsx em “${h.name}”.`, 0);
     const files = []; await coletaXlsx(h, files);
-    lerArquivos(files, `pasta “${h.name}”`);
-  } catch (e){
-    if (e && (e.name === 'NotFoundError' || e.name === 'NotReadableError'))
-      progErro(`A pasta “${h.name}” não foi encontrada.`, 'Ela pode ter mudado de nome ou de lugar. Clique em 📁 Trocar pasta e escolha de novo.');
-    else progErro('Não foi possível ler a pasta.', String(e && e.message || e));
-  }
+    await lerArquivos(files, `pasta “${h.name}”`);
 }
-async function conectaPasta(){
-  if (rodando) return;
-  if (!temPicker){ $('#inFolder').click(); return; }
-  let h;
-  try { h = await window.showDirectoryPicker({ id: 'descontos', mode: 'read' }); }
-  catch (e){ if (e && e.name !== 'AbortError') progErro('Não foi possível abrir a pasta.', String(e.message || e)); return; }
-  pasta = h;
-  try { await idbSavePasta(h); } catch (_) {}
-  mostraFonte();
-  lePasta(h);
-}
+/* a pasta vem da Central de links (../assets/pasta-do-painel.js); dentro do painel de Arrecadação os arquivos chegam por mensagem */
+const faixaPasta = PastaDoPainel.faixa($('main'));
+const pastaCentral = PastaDoPainel.liga({
+  painel: 'duplicidades', reserva: idbLoadPasta,
+  estado: s => { faixaPasta.estado(s); if (s.tipo === 'erro') prog(false); },
+  ler: async r => { pasta = r.pasta; mostraFonte(); await lePasta(r.pasta); }
+});
 
 /* ---------- derivados: grupos calculados uma vez sobre a base inteira ---------- */
 function derive(R){
@@ -1868,6 +1849,7 @@ function usaBase(d){
   montaFiltros();
   $('#empty').hidden = true; $('#toolbar').hidden = false;
   mostraFonte();
+  if (window.parent === window) PastaDoPainel.mostraData('duplicidades', $('h1'), { quando: Math.max(d.desc.modificado || 0, ...((d.cad && d.cad.arquivos) || []).map(x => x.modificado || 0)), nome: '' });
   showTab(st.tab);
 }
 
@@ -1884,25 +1866,21 @@ $('#busca').oninput = e => { clearTimeout(tBusca); tBusca = setTimeout(() => { s
 $('#selNivel').onchange = e => { st.nivel = e.target.value; st.pag = 0; renderLista(); };
 $('#selOrd').onchange = e => { st.ord = e.target.value; st.pag = 0; renderLista(); };
 $('#btnCsv').onclick = () => { if (B) exportaLista(); };
-$('#btnFolder').onclick = conectaPasta;
-$('#btnUpdate').onclick = () => { if (pasta) lePasta(pasta); };
-$('#inFolder').onchange = e => {
-  const f = e.target.files; const nome = f.length && f[0].webkitRelativePath ? f[0].webkitRelativePath.split('/')[0] : 'pasta';
-  lerArquivos(f, `pasta “${nome}”`); e.target.value = '';
-};
+$('#btnUpdate').onclick = () => { if (!rodando) pastaCentral.carregar(); };
+faixaPasta.botao.onclick = () => { if (!rodando) pastaCentral.carregar(); };
 $('#btnClear').onclick = async () => {
-  if (!confirm('Apagar a base guardada neste navegador e desconectar a pasta? Os arquivos no seu computador não são afetados.')) return;
+  if (!confirm('Apagar a base guardada neste navegador? A pasta continua conectada na Central de links e os arquivos no seu computador não são afetados.')) return;
   try { await idbClear(); } catch (_) {}
   location.reload();
 };
 
 (async () => {
   mostraFonte();
-  try { const h = await idbLoadPasta(); if (h){ pasta = h; mostraFonte(); } } catch (_) {}
   try {
     const d = await idbLoad();
     if (d && d.formato === 1) usaBase(d);
   } catch (_) {}
+  if (window.parent === window) pastaCentral.iniciar();
 })();
 </script>
 <script>

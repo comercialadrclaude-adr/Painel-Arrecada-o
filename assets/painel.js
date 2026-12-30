@@ -89,8 +89,8 @@
     fr.hidden = false;
     const n = E.dupArquivos.length;
     el.innerHTML = n ? `Lendo da pasta <b>Duplicidades</b>: ${fmt(n)} arquivo(s) (${[...new Set(E.dupArquivos.map((i) => i.rel.split("/").slice(-2, -1)[0]))].map(esc).join(", ")}). Ao trocar os arquivos, clique em <b>↻ Atualizar</b>.`
-      : E.res || E.pasta ? "A pasta conectada não tem a pasta <b>Duplicidades</b> (com as subpastas Descontos e Cadastro). Abaixo, a última base lida neste navegador, se houver."
-      : "Conecte a pasta principal (📁 Conectar pasta). Abaixo, a última base lida neste navegador, se houver.";
+      : E.res || E.pasta ? "A pasta da arrecadação não tem a pasta <b>Duplicidades</b> (com as subpastas Descontos e Cadastro). Abaixo, a última base lida neste navegador, se houver."
+      : "Carregue a pasta da Central de links. Abaixo, a última base lida neste navegador, se houver.";
     enviaDuplicidades();
   }
 
@@ -111,48 +111,26 @@
     }
     return out;
   }
-  async function abrePasta(handle) {
+  // propria: a subpasta do painel foi achada. Sem ela a leitura é da pasta-raiz inteira e nada é gravado (E.pasta fica null).
+  async function abrePasta(handle, propria) {
     if (E.rodando) return;
-    try {
-      if ((await handle.queryPermission({ mode: "read" })) !== "granted" && (await handle.requestPermission({ mode: "read" })) !== "granted") {
-        setFonte("O acesso à pasta não foi liberado. Clique em <b>📁 Conectar pasta</b> de novo.");
-        return;
-      }
-      E.pasta = handle;
-      $("btnAtualizar").hidden = false;
-      setFonte(`Pasta <b>${esc(handle.name)}</b> — listando os arquivos…`);
-      const itens = await lerPasta(handle);
-      E.ajustes = await lerAjustes();
-      analisa(itens, handle.name);
-    } catch (e) {
-      setFonte("Não foi possível ler a pasta: " + esc(e.message || e));
-    }
+    E.pasta = propria ? handle : null;
+    $("btnAtualizar").hidden = false;
+    setFonte(`Pasta <b>${esc(handle.name)}</b> — listando os arquivos…`);
+    const itens = await lerPasta(handle);
+    E.ajustes = await lerAjustes();
+    analisa(itens, handle.name);
   }
-  async function escolhePasta() {
-    if (E.rodando) return;
-    if ("showDirectoryPicker" in window) {
-      try {
-        const h = await window.showDirectoryPicker({ id: "arrecadacao", mode: "read" });
-        idb.set("pasta", h);
-        abrePasta(h);
-      } catch (e) {
-        if (e.name !== "AbortError") toast("Não foi possível abrir a pasta: " + esc(e.message || e), true);
-      }
-    } else {
-      $("inputPasta").value = "";
-      $("inputPasta").click();
-    }
-  }
-  $("btnPasta").addEventListener("click", escolhePasta);
-  $("btnAtualizar").addEventListener("click", () => { if (E.pasta) abrePasta(E.pasta); });
-  $("inputPasta").addEventListener("change", async () => {          // navegadores sem acesso à pasta (Firefox, Safari)
-    const files = [...$("inputPasta").files];
-    if (!files.length) return;
-    const itens = files.map((f) => ({ rel: (f.webkitRelativePath || f.name).split("/").slice(1).join("/") || f.name, file: f }));
-    const aj = itens.find((i) => i.rel === ARQ_AJUSTES);
-    E.ajustes = aj ? normalizaAjustes(JSON.parse(await aj.file.text())) : ajustesLocais();
-    analisa(itens, (files[0].webkitRelativePath || "").split("/")[0] || "pasta");
+  // a pasta vem da Central de links (pasta-do-painel.js)
+  const faixaPasta = PastaDoPainel.faixa($("inicio"));
+  const pastaCentral = PastaDoPainel.liga({
+    painel: "arrecadacao", reserva: () => idb.get("pasta"),
+    estado: (s) => { faixaPasta.estado(s); if (s.tipo === "lendo") setFonte("Procurando a pasta do painel…"); if (s.tipo === "erro") setFonte(esc(s.texto)); },
+    ler: ({ pasta, propria }) => abrePasta(pasta, propria),
   });
+  const carregaPasta = () => { if (!E.rodando) pastaCentral.carregar(); };
+  $("btnAtualizar").addEventListener("click", carregaPasta);
+  faixaPasta.botao.onclick = carregaPasta;
 
   // ===== ajustes (orçado digitado e curva editada): ajustes_arrecadacao.json na pasta, para todos =====
   function normalizaAjustes(d) { d = d || {}; d.orcado = d.orcado || {}; d.curva = d.curva || {}; d.duplicidades = d.duplicidades || {}; return d; }
@@ -193,7 +171,7 @@
   }
   // oque: "Orçado salvo", "Curva salva"…
   function avisoGravacao(r, oque, obs = "") {
-    if (r.ok) toast(`${oque} (${r.local ? "só neste navegador: a pasta não foi conectada pelo Chrome/Edge" : `em ${ARQ_AJUSTES}, na pasta`}).${obs}`);
+    if (r.ok) toast(`${oque} (${r.local ? "só neste navegador: a subpasta deste painel não foi achada na pasta da Central de links" : `em ${ARQ_AJUSTES}, na pasta`}).${obs}`);
     else toast(`Não foi possível salvar: ${esc(r.motivo)}.`, true);
   }
 
@@ -356,8 +334,8 @@
     itens = itens.filter((i) => !naPastaOnePage(i.rel) && !naPastaDup(i.rel));
     if (document.body.classList.contains("modo-dup")) desenhaDuplicidades();
     lePrintsOnePage(doOnePage);
+    E.datas = new Map(itens.map((i) => [i.rel, i.file.lastModified]));
     E.rodando = true;
-    $("btnPasta").disabled = true;
     $("btnAtualizar").disabled = true;
     $("progresso").hidden = false;
     progresso(0, "Preparando a leitura…");
@@ -392,7 +370,6 @@
   }
   function fim() {
     E.rodando = false;
-    $("btnPasta").disabled = false;
     $("btnAtualizar").disabled = false;
     $("progresso").hidden = true;
   }
@@ -410,6 +387,7 @@
     const d = res.dados;
     const nArr = res.arquivos.filter((a) => a.tipo === "diaria" || a.tipo === "acumulada").length;
     listaArquivos(res);
+    PastaDoPainel.mostraData("arrecadacao", document.querySelector("header h1"), res.arquivos.filter((x) => x.tipo !== "ignorado").map((x) => ({ nome: x.rel, modificado: E.datas.get(x.rel) })));
     if (!d.meses.length) {
       setFonte(`Pasta <b>${esc(nomePasta)}</b>: nenhum arquivo de arrecadação encontrado (CSV com Nº Ligação, Data Crédito e Val. Autenticado). Veja a lista em “Arquivos lidos”.`);
       $("vazio").hidden = false; $("area").hidden = true; $("abas").hidden = true; $("btnPdf").disabled = true; $("btnPrint").disabled = true; $("btnMensal").disabled = true;
@@ -3968,22 +3946,6 @@
 
   try { aplicaModo(localStorage.getItem("arrecadacao_modo") || "arrecadacao"); } catch (e) { aplicaModo("arrecadacao"); }
 
-  // ===== ao abrir: reconecta a pasta da última visita =====
-  (async function inicia() {
-    if (!("showDirectoryPicker" in window)) return;
-    const h = await idb.get("pasta");
-    if (!h) return;
-    let perm = "prompt";
-    try { perm = await h.queryPermission({ mode: "read" }); } catch (e) { /* handle antigo */ }
-    if (perm === "granted") { abrePasta(h); return; }
-    setFonte(`Pasta anterior encontrada (<b>${esc(h.name)}</b>) — <b>clique em qualquer lugar da página</b> para reconectar e carregar.`);
-    const reconecta = (ev) => {
-      document.removeEventListener("pointerdown", reconecta, true);
-      document.removeEventListener("keydown", reconecta, true);
-      if (ev.target && ev.target.closest && ev.target.closest("#btnPasta")) return;
-      abrePasta(h);
-    };
-    document.addEventListener("pointerdown", reconecta, true);
-    document.addEventListener("keydown", reconecta, true);
-  })();
+  // ===== ao abrir: lê a pasta da Central de links =====
+  pastaCentral.iniciar();
 })();
