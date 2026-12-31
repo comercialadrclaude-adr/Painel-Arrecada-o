@@ -103,13 +103,13 @@
   const setFonte = (html) => { $("fonteStatus").innerHTML = html; };
 
   async function lerPasta(handle, prefixo = "") {
-    const out = [];
+    const out = [];                                    // subpastas e arquivos consultados juntos; a ordem é a da pasta
     for await (const [nome, h] of handle.entries()) {
       if (nome.startsWith(".")) continue;
-      if (h.kind === "directory") out.push(...(await lerPasta(h, prefixo + nome + "/")));
-      else out.push({ rel: prefixo + nome, file: await h.getFile() });
+      if (h.kind === "directory") out.push(lerPasta(h, prefixo + nome + "/"));
+      else out.push(h.getFile().then((file) => ({ rel: prefixo + nome, file })));
     }
-    return out;
+    return (await Promise.all(out)).flat();
   }
   // propria: a subpasta do painel foi achada. Sem ela a leitura é da pasta-raiz inteira e nada é gravado (E.pasta fica null).
   async function abrePasta(handle, propria) {

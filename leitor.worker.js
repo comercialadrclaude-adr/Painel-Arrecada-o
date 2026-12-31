@@ -21,7 +21,16 @@ let arquivosPasta = [];                                // todos os arquivos da p
 let cadastroSup = null;                                // Map ligação → superintendência do cadastro (null = sem cadastro na pasta)
 const recBase = (tipo) => receberBases[tipo] || null;
 
+// Ajudante: outro worker com este mesmo arquivo, que só lê CSVs para o principal (veja leEmParalelo)
+let ajuda = null;
+async function ajudante(m) {
+  if (m.mapas) { ajuda = m.mapas; return; }
+  const aoLer = (lidos) => avisa("csv-andou", { n: m.n, lidos });
+  try { avisa("csv-pronto", { n: m.n, exp: m.fat ? await leFaturamento(m.file, aoLer) : await leCsv(m.file, aoLer, new C.LeituraArquivo(...ajuda)) }); }
+  catch (e) { avisa("csv-erro", { n: m.n, mensagem: String((e && e.message) || e) }); }
+}
 self.onmessage = async (ev) => {
+  if (ev.data.tipo === "ajudante") { ajudante(ev.data); return; }
   if (ev.data.tipo === "analise") { respondeAnalise(ev.data); return; }
   if (ev.data.tipo === "clientes") { responde("clientes", ev.data.id, () => respondeClientes(ev.data)); return; }
   if (ev.data.tipo === "matricula") { responde("matricula", ev.data.id, () => respondeMatricula(ev.data)); return; }
@@ -319,7 +328,7 @@ async function lePerfil(arq, mapa) {
       if (l[ix.NUMLIGACAO] == null) return;
       const k = C.ligacao(l[ix.NUMLIGACAO]) + "|" + C.ligacao(l[ix.SEQRESPONSAVEL]), c = l[ix.CLUSTERSALDO];
       if (!mapa.has(k)) { mapa.set(k, String(c == null ? "" : c).trim() || "Sem perfil"); n++; }
-    }, "Lendo perfil");
+    }, "Lendo perfil", () => []);
     return n;
   }
   const linhas = linhasDaAba(arq.livro || leLivro(await arq.file.arrayBuffer()), arq.aba);
@@ -413,7 +422,7 @@ async function leCadastro(arq, mapa, economias) {
     await fxLinhas(arq, COLS_CAD_SUP, (l, ix, cab) => {
       if (e === null) e = ixEco(cab || []);
       if (l[ix.NUMLIGACAO] != null) guarda(l[ix.NUMLIGACAO], l[ix.SUPERINTENDENCIA], e >= 0 ? l[e] : null);
-    }, "Lendo cadastro (superintendência)");
+    }, "Lendo cadastro (superintendência)", (cab) => [ixEco(cab)]);
   } else {
     const linhas = linhasDaAba(leLivro(await arq.file.arrayBuffer()), arq.aba);
     const cab = achaCabecalho(linhas, COLS_CAD_SUP), { NUMLIGACAO: a, SUPERINTENDENCIA: b } = cab.idx, e = ixEco(linhas[cab.i]);
@@ -421,22 +430,26 @@ async function leCadastro(arq, mapa, economias) {
   }
   return { n, divergentes, comEco };
 }
-async function leDesconto(arq, mapa) {
+// devolve os lançamentos na ordem do arquivo (podem ficar guardados); quem soma é somaDescontos
+async function leDesconto(arq) {
   const linhas = linhasDaAba(arq.livro || leLivro(await arq.file.arrayBuffer()), arq.aba);
-  const cab = achaCabecalho(linhas, COLS_DESCONTO), { NUMLIGACAO: a, DESCONTO: d, REFERENCIA: r } = cab.idx;
-  let n = 0;
+  const cab = achaCabecalho(linhas, COLS_DESCONTO), { NUMLIGACAO: a, DESCONTO: d, REFERENCIA: r } = cab.idx, x = { refs: [], ligs: [], valores: [] };
   for (let i = cab.i + 1; i < linhas.length; i++) {
     const l = linhas[i];
     if (!l) continue;
     const v = C.numeroBR(l[d] == null ? "" : l[d]), ref = refDaCelula(l[r]);
     if (!isFinite(v) || !v || !ref) continue;
-    const lig = C.ligacao(l[a]);
-    let m = mapa.get(ref);
-    if (!m) { m = new Map(); mapa.set(ref, m); }
-    m.set(lig, (m.get(lig) || 0) + v);
-    n++;
+    x.refs.push(ref); x.ligs.push(C.ligacao(l[a])); x.valores.push(v);
   }
-  return n;
+  return x;
+}
+function somaDescontos(x, mapa) {
+  for (let i = 0; i < x.refs.length; i++) {
+    let m = mapa.get(x.refs[i]);
+    if (!m) { m = new Map(); mapa.set(x.refs[i], m); }
+    m.set(x.ligs[i], (m.get(x.ligs[i]) || 0) + x.valores[i]);
+  }
+  return x.refs.length;
 }
 function refDaCelula(v) {                              // data (Date, serial do Excel ou texto) → "AAAA-MM"
   if (v == null || v === "") return "";
@@ -574,6 +587,28 @@ function fxCelulas(blk, sst) {
   for (let j = 0; j < out.length; j++) if (out[j] === undefined) out[j] = null;
   return out;
 }
+// Como fxCelulas, mas só das colunas de `quer` (Set de posições): as outras nem são olhadas (ficam null)
+function fxSo(blk, sst, quer) {
+  if (blk.indexOf('<c r="') < 0) return fxCelulas(blk, sst);      // células sem a referência: leitura normal
+  const out = [];
+  let p = 0;
+  for (;;) {
+    const c = blk.indexOf('<c r="', p);
+    if (c < 0) break;
+    let i = c + 6, col = 0, k = blk.charCodeAt(i);
+    while (k >= 65 && k <= 90) { col = col * 26 + k - 64; k = blk.charCodeAt(++i); }
+    const abre = blk.indexOf(">", i);
+    if (blk.charCodeAt(abre - 1) === 47) { p = abre + 1; continue; }
+    const f = blk.indexOf("</c>", abre);
+    if (f < 0) break;
+    p = f + 4;
+    if (!quer.has(col - 1)) continue;
+    const v = fxCelulas(blk.slice(c, p), sst);
+    if (v.length === col) out[col - 1] = v[col - 1];
+  }
+  for (let j = 0; j < out.length; j++) if (out[j] === undefined) out[j] = null;
+  return out;
+}
 // abre o .xlsx: textos compartilhados (sst) e as abas na ordem do arquivo
 async function fxAbre(file) {
   const ents = await fxZip(file), sst = [], se = ents.get("xl/sharedStrings.xml");
@@ -591,15 +626,20 @@ async function fxAbre(file) {
   }
   return { sst, abas };
 }
-// percorre a aba linha a linha: acha o cabeçalho com as colunas pedidas (nas 15 primeiras) e chama aoLinha(linha, idx)
-async function fxLinhas(arq, colunas, aoLinha, texto) {
+// percorre a aba linha a linha: acha o cabeçalho com as colunas pedidas (nas 15 primeiras) e chama aoLinha(linha, idx).
+// outras(cabeçalho) = posições além das `colunas` que interessam; com ela, o resto da linha não é lido. Sem ela, vem a linha toda.
+async function fxLinhas(arq, colunas, aoLinha, texto, outras) {
   const { sst, abas } = await fxAbre(arq.file), aba = abas.find((x) => x.nome === arq.aba) || abas[0];
   if (!aba) throw new Error("planilha sem abas");
   const primeiras = [];
-  let cab = null;
+  let cab = null, quer = null;
   await fxBlocos(arq.file, aba.e, "</row>", (b) => {
-    const l = fxCelulas(b.slice(b.lastIndexOf("<row")), sst);
-    if (!cab) { primeiras.push(l); cab = achaCabecalho(primeiras, colunas); return cab || primeiras.length <= 15 ? undefined : false; }
+    const bl = b.slice(b.lastIndexOf("<row")), l = quer ? fxSo(bl, sst, quer) : fxCelulas(bl, sst);
+    if (!cab) {
+      primeiras.push(l); cab = achaCabecalho(primeiras, colunas);
+      if (cab && outras) quer = new Set([...Object.values(cab.idx), ...outras(primeiras[cab.i])]);
+      return cab || primeiras.length <= 15 ? undefined : false;
+    }
     aoLinha(l, cab.idx, primeiras[cab.i]);
   }, (f) => avisa("progresso", { pct: 13, texto: `${texto}: ${arq.rel} (${Math.round(f * 100)}%)` }));
   if (!cab) throw new Error("não achei as colunas " + colunas.join(", "));
@@ -686,14 +726,14 @@ const pedido = (r) => new Promise((ok, erro) => { r.onsuccess = () => ok(r.resul
 async function cacheLe(db, id) { try { return await pedido(db.transaction("arquivos").objectStore("arquivos").get(id)); } catch (e) { return null; } }
 // o que aconteceu com o cache nesta leitura (aparece em "Arquivos lidos e avisos")
 let cacheStats = null;
-async function cacheGrava(db, id, valor) {
+async function cacheGrava(db, id, valor, semContar) {
   try {
     await new Promise((ok, erro) => {
       const t = db.transaction("arquivos", "readwrite");
       t.objectStore("arquivos").put(valor, id);
       t.oncomplete = ok; t.onerror = () => erro(t.error); t.onabort = () => erro(t.error || new Error("gravação cancelada"));
     });
-    if (cacheStats) cacheStats.gravados++;
+    if (cacheStats && !semContar) cacheStats.gravados++;
   } catch (e) {                                        // cota cheia ou navegador sem permissão: segue sem cache
     if (cacheStats) { cacheStats.falhas++; cacheStats.erro = ((e && (e.name || e.message)) || String(e)); }
   }
@@ -706,9 +746,57 @@ async function cacheLimpa(db, usados) {                // apaga o que não é de
   } catch (e) { /* sem cache */ }
 }
 
+// ---------- CSVs em paralelo ----------
+// Lê os CSVs que não estão guardados em até 3 workers ajudantes. pedidos: [{ a, fat }]; andou(a, lidos) informa o progresso.
+// Devolve Map a → { exp } ou { erro }. O que um ajudante não conseguir (navegador que não deixa, falta de memória) fica fora do
+// Map, e o principal lê esse arquivo sozinho, como antes.
+async function leEmParalelo(pedidos, mapas, andou) {
+  const prontos = new Map(), memoria = navigator.deviceMemory || 8;
+  const quantos = Math.min(pedidos.length, 3, (navigator.hardwareConcurrency || 2) - 1, memoria < 8 ? 2 : 3);
+  if (pedidos.length < 2 || quantos < 2 || typeof Worker === "undefined" || pedidos.reduce((s, x) => s + x.a.tamanho, 0) < 20 * 1048576) return prontos;
+  const fila = pedidos.map((x, n) => ({ ...x, n })).sort((x, y) => y.a.tamanho - x.a.tamanho);     // os maiores primeiro
+  await Promise.all(Array.from({ length: quantos }, () => new Promise((acabou) => {
+    let w, atual = null;
+    const fim = () => { if (w) w.terminate(); acabou(); };
+    const proximo = () => {
+      atual = fila.shift();
+      if (!atual) { fim(); return; }
+      w.postMessage({ tipo: "ajudante", n: atual.n, fat: atual.fat, file: atual.a.file });
+    };
+    try {
+      w = new Worker(self.location.href);
+      w.onerror = (e) => { e.preventDefault(); fim(); };
+      w.onmessageerror = fim;
+      w.onmessage = ({ data: m }) => {
+        if (!atual || m.n !== atual.n) return;
+        if (m.tipo === "csv-andou") { andou(atual.a, m.lidos); return; }
+        prontos.set(atual.a, m.tipo === "csv-pronto" ? { exp: m.exp } : { erro: m.mensagem });
+        proximo();
+      };
+      w.postMessage({ tipo: "ajudante", mapas });
+      proximo();
+    } catch (e) { fim(); }
+  })));
+  return prontos;
+}
+
 // ---------- tudo ----------
 async function processa(itens) {
-  const arquivos = [], vistos = new Set();
+  const arquivos = [], vistos = new Set(), usados = new Set();
+  let db = null;
+  try { db = await banco(); } catch (e) { /* navegador sem IndexedDB: lê tudo */ }
+  cacheStats = { sem: !db, doCache: 0, gravados: 0, falhas: 0, erro: "", invalidos: 0 };
+  // o tipo de cada planilha também fica guardado: reconhecer um .xlsx exige abrir o arquivo
+  const tipoDe = async (item) => {
+    if (!db || !/\.(xlsx|xlsm|xls|xlsb)$/i.test(item.file.name)) return classifica(item);
+    const id = `tipo|v${CACHE_VERSAO}|${item.rel}|${item.file.size}|${item.file.lastModified}`;
+    usados.add(id);
+    const ja = await cacheLe(db, id);
+    if (ja) return ja;
+    const info = await classifica(item), { livro, ...guardar } = info;
+    await cacheGrava(db, id, guardar, true);
+    return info;
+  };
   let i = 0;
   for (const item of itens) {
     i++;
@@ -717,7 +805,7 @@ async function processa(itens) {
     let info;
     if (vistos.has(assinatura)) info = { tipo: "ignorado", motivo: "cópia de outro arquivo da pasta" };
     else {
-      try { info = await classifica(item); }
+      try { info = await tipoDe(item); }
       catch (e) { info = { tipo: "ignorado", motivo: "não foi possível ler: " + ((e && e.message) || e), erro: true }; }
     }
     vistos.add(assinatura);
@@ -725,10 +813,6 @@ async function processa(itens) {
   }
 
   const perfis = new Map(), perfisAtu = new Map(), descontos = new Map(), orcados = [], orcadosEco = [], cadastro = new Map(), economias = new Map();
-  let db = null;
-  try { db = await banco(); } catch (e) { /* navegador sem IndexedDB: lê tudo */ }
-  cacheStats = { sem: !db, doCache: 0, gravados: 0, falhas: 0, erro: "", invalidos: 0 };
-  const usados = new Set();
   // cadastro e perfil (planilhas grandes): o que foi lido de cada arquivo fica guardado (chave = arquivo, tamanho e data)
   const comCache = async (a, prefixo, le) => {
     const id = `${prefixo}|v${CACHE_VERSAO}|${a.rel}|${a.tamanho}|${a.file.lastModified}`;
@@ -766,9 +850,10 @@ async function processa(itens) {
         a.registros = n; a.livro = null; a.perfilTipo = atu ? "atualizado" : "congelado";
         if (atu) perfilInfo.atualizado = { arquivo: a.rel, registros: a.registros, data: dataDoArquivo(a.file) }; else perfilInfo.congelado.push(a.rel);
       }
-      if (a.tipo === "desconto") { avisa("progresso", { pct: 14, texto: `Lendo descontos: ${a.rel}` }); a.registros = await leDesconto(a, descontos); a.livro = null; }
+      if (a.tipo === "desconto") { avisa("progresso", { pct: 14, texto: `Lendo descontos: ${a.rel}` }); a.registros = somaDescontos(await comCache(a, "desc", () => leDesconto(a)), descontos); a.livro = null; }
       if (a.tipo === "orcado") {
-        const o = await leOrcado(a.file);
+        const g = await comCache(a, "orc", async () => { const o = await leOrcado(a.file); return { linhas: [...o], abas: o.abas, eco: o.eco }; });
+        const o = Object.assign(g.linhas, { abas: g.abas, eco: g.eco });
         a.abas = o.abas;
         const fonte = a.rel.split("/").pop().replace(/\.[^.]+$/, "");
         [...o, ...o.eco].forEach((x) => { x.arquivo = a.rel; x.fonte = fonte; });
@@ -792,7 +877,7 @@ async function processa(itens) {
       if (i > 0) { Object.assign(a, { tipo: "ignorado", motivo: `base de ${nome} mais antiga: vale a de ${bases[0].data.split("-").reverse().join("/")} (${bases[0].a.rel})` }); continue; }
       try {
         avisa("progresso", { pct: 15, texto: `Lendo ${nome}: ${a.rel}` });
-        const r = await leReceber(a);
+        const r = await comCache(a, "rec", () => leReceber(a));
         receberMapas[tipo] = r.mapa;
         a.registros = r.linhas;
         a.recTipo = tipo;
@@ -810,18 +895,39 @@ async function processa(itens) {
   const faturas = arquivos.filter((a) => a.tipo === "faturamento");
   const totalBytes = [...diarias, ...acumuladas, ...faturas].reduce((s, a) => s + a.tamanho, 0) || 1;
   let base = 0;
+  const idCsv = (a) => `v${CACHE_VERSAO}|${R.FERIADOS_EXTRAS.join(",")}|${a.rel}|${a.tamanho}|${a.file.lastModified}|${assinaturaPerfil}`;
+  const idFat = (a) => `fat|v${CACHE_FATURAMENTO}|${a.rel}|${a.tamanho}|${a.file.lastModified}`;
+  const mapas = [perfis.size ? perfis : null, cadastro.size ? cadastro : null, perfisAtu.size ? perfisAtu : null];
+  const doCache = new Map(), faltam = [];
   for (const a of [...diarias, ...acumuladas]) {
-    const id = `v${CACHE_VERSAO}|${R.FERIADOS_EXTRAS.join(",")}|${a.rel}|${a.tamanho}|${a.file.lastModified}|${assinaturaPerfil}`;
-    usados.add(id);
-    let exp = db ? await cacheLe(db, id) : null;
+    let exp = db ? await cacheLe(db, idCsv(a)) : null;
     if (exp && !C.cadastroConfere(exp, cadastro)) { exp = null; cacheStats.invalidos++; }     // o cadastro mudou para ligações deste arquivo
+    if (exp) doCache.set(a, exp); else faltam.push({ a, fat: false });
+  }
+  for (const a of faturas) {
+    const exp = db ? await cacheLe(db, idFat(a)) : null;
+    if (exp) doCache.set(a, exp); else faltam.push({ a, fat: true });
+  }
+  const bytesDe = new Map(), aLer = faltam.reduce((s, x) => s + x.a.tamanho, 0) || 1;
+  const lidosJa = await leEmParalelo(faltam, mapas, (a, lidos) => {
+    bytesDe.set(a, lidos);
+    const soma = [...bytesDe.values()].reduce((s, x) => s + x, 0);
+    avisa("progresso", { pct: 15 + Math.round((soma / aLer) * 80), texto: `Lendo ${faltam.length} arquivos novos ou alterados (${(soma / 1048576).toFixed(0)} de ${(aLer / 1048576).toFixed(0)} MB)` });
+  });
+  // o que um ajudante já leu, ou a leitura aqui mesmo
+  const lido = async (a, le) => { const r = lidosJa.get(a); lidosJa.delete(a); if (!r) return le(); if (r.erro !== undefined) throw new Error(r.erro); return r.exp; };
+  for (const a of [...diarias, ...acumuladas]) {
+    const id = idCsv(a);
+    usados.add(id);
+    let exp = doCache.get(a) || null;
+    doCache.delete(a);
     if (exp) { a.doCache = true; cacheStats.doCache++; avisa("progresso", { pct: 15 + Math.round((base / totalBytes) * 83), texto: `Já lido antes: ${a.rel}` }); }
     else {
       try {
-        exp = await leCsv(a.file, (lidos) => avisa("progresso", {
+        exp = await lido(a, () => leCsv(a.file, (lidos) => avisa("progresso", {
           pct: 15 + Math.round(((base + lidos) / totalBytes) * 83),
           texto: `Lendo ${a.rel} (${(lidos / 1048576).toFixed(0)} de ${(a.tamanho / 1048576).toFixed(0)} MB)`,
-        }), new C.LeituraArquivo(perfis.size ? perfis : null, cadastro.size ? cadastro : null, perfisAtu.size ? perfisAtu : null));
+        }), new C.LeituraArquivo(...mapas)));
         if (db) await cacheGrava(db, id, exp);
       } catch (e) {
         Object.assign(a, { tipo: "ignorado", motivo: "não foi possível ler: " + ((e && e.message) || e), erro: true });
@@ -834,16 +940,17 @@ async function processa(itens) {
   const exportsFat = [];
   cadastroFat = null;
   for (const a of faturas) {
-    const id = `fat|v${CACHE_FATURAMENTO}|${a.rel}|${a.tamanho}|${a.file.lastModified}`;
+    const id = idFat(a);
     usados.add(id);
-    let exp = db ? await cacheLe(db, id) : null;
+    let exp = doCache.get(a) || null;
+    doCache.delete(a);
     if (exp) { a.doCache = true; cacheStats.doCache++; avisa("progresso", { pct: 15 + Math.round((base / totalBytes) * 83), texto: `Já lido antes: ${a.rel}` }); }
     else {
       try {
-        exp = await leFaturamento(a.file, (lidos) => avisa("progresso", {
+        exp = await lido(a, () => leFaturamento(a.file, (lidos) => avisa("progresso", {
           pct: 15 + Math.round(((base + lidos) / totalBytes) * 83),
           texto: `Lendo faturamento ${a.rel} (${(lidos / 1048576).toFixed(0)} de ${(a.tamanho / 1048576).toFixed(0)} MB)`,
-        }));
+        })));
         if (db) await cacheGrava(db, id, exp);
       } catch (e) {
         Object.assign(a, { tipo: "ignorado", motivo: "faturamento: não foi possível ler: " + ((e && e.message) || e), erro: true });

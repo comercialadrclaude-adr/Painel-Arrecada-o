@@ -102,6 +102,8 @@ Outras planilhas (Cadastro, Faturões…) são listadas em "Arquivos lidos e avi
 
 - `index.html`: página. `assets/painel.css` (os dois visuais) e `assets/painel.js` (filtros, abas, curva, PDF).
 - `leitor.worker.js`: lê os arquivos fora da página (CSV em partes; planilhas com SheetJS) e guarda o cache.
+  Ficam guardados também o tipo de cada planilha, os descontos, o orçado e as contas a receber. Com dois ou mais CSVs novos (20 MB ou
+  mais no total), até 3 workers ajudantes leem ao mesmo tempo (`leEmParalelo`); sem eles, o principal lê um por vez, como antes.
 - `assets/calculos.js`: calendário de dias úteis, agregação e as tabelas (roda no navegador e nos testes).
 - `assets/regras.js`: cidades, superintendências, subcategorias e feriados.
 - `lib/`: SheetJS (leitura de Excel), html2canvas e jsPDF (PDF).

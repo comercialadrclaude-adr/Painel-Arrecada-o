@@ -21,7 +21,19 @@
     if (s.includes(",")) s = s.replace(/\./g, "").replace(",", ".");
     return Number(s);
   }
-  function dataISO(t) {                                 // "02/10/2026 02:09" ou "2026-10-02" → "2026-10-02"; inválida → ""
+  // guarda o resultado por texto: datas, situações e categorias se repetem em milhões de linhas. A chave é uma cópia solta, para
+  // não segurar na memória o pedaço do arquivo de onde o texto saiu
+  function lembra(f, max = 100000) {
+    const m = new Map();
+    return (t) => {
+      if (typeof t !== "string") return f(t);
+      let v = m.get(t);
+      if (v === undefined) { if (m.size >= max) m.clear(); v = f(t); m.set(t.split("").join(""), v); }
+      return v;
+    };
+  }
+  const dataISO = lembra(dataDoTexto);
+  function dataDoTexto(t) {                                 // "02/10/2026 02:09" ou "2026-10-02" → "2026-10-02"; inválida → ""
     if (t instanceof Date) return isNaN(t) ? "" : new Date(t.getTime() - t.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
     let s = String(t == null ? "" : t).trim();
     if (s.charCodeAt(0) === 34) s = s.replace(/^"|"$/g, "").trim();     // "10/10/2026" entre aspas
@@ -582,6 +594,7 @@
   // o valor da conta é a soma de TODAS as rubricas, inclusive as negativas (créditos/abatimentos). Contas "Em Análise" saem.
   class LeituraFaturamento {
     constructor() {
+      this.chave = lembra(chave); this.refDeTexto = lembra(refDeTexto);
       this.contas = new Map();                         // "ligação|vencimento" → [valor, créditos, ref, combo, rubricas]
       this.idxCk = new Map();
       this.cks = [];
@@ -593,7 +606,7 @@
     }
     // r: { lig, venc, ref, valor, cidade, categoria, situacao, cliente } — texto como vem do arquivo
     adiciona(r) {
-      const valor = numeroBR(r.valor), venc = vencNum(dataISO(r.venc)), ref = refDeTexto(r.ref);
+      const valor = numeroBR(r.valor), venc = vencNum(dataISO(r.venc)), ref = this.refDeTexto(r.ref);
       if (!r.lig || !venc || !ref || !isFinite(valor)) {
         this.semChave++;
         const rj = this.rejeitadas;
@@ -602,12 +615,12 @@
         return;
       }
       const lig = chaveLig(r.lig), k = lig + "|" + venc;
-      if (R.SITUACOES_FORA_DO_FATURAMENTO.includes(chave(r.situacao))) {
+      if (R.SITUACOES_FORA_DO_FATURAMENTO.includes(this.chave(r.situacao))) {
         this.fora.linhas++; this.fora.valor += valor; this.fora.contas.add(k);
         return;
       }
       this.linhas++;
-      let cat = chave(r.categoria);
+      let cat = this.chave(r.categoria);
       cat = R.CATEGORIAS_FATURAMENTO[cat] || String(r.categoria || "").trim().toUpperCase() || R.SEM_CLASSIFICACAO;
       const ck = String(r.cidade || "").trim().toUpperCase() + SEP + cat;
       let c = this.idxCk.get(ck);
