@@ -644,6 +644,27 @@ function parseCells(blk, sst){
   return out;
 }
 
+// como parseCells, mas só das colunas de `quer` (posições): as outras nem são olhadas
+function parseSo(blk, sst, quer){
+  if (blk.indexOf('<c r="') < 0) return parseCells(blk, sst);
+  const out = []; let p = 0;
+  for (;;){
+    const c = blk.indexOf('<c r="', p);
+    if (c < 0) break;
+    let i = c + 6, col = 0, k = blk.charCodeAt(i);
+    while (k >= 65 && k <= 90){ col = col * 26 + k - 64; k = blk.charCodeAt(++i); }
+    const abre = blk.indexOf('>', i);
+    if (blk.charCodeAt(abre - 1) === 47){ p = abre + 1; continue; }
+    const f = blk.indexOf('</c>', abre);
+    if (f < 0) break;
+    p = f + 4;
+    if (!quer.has(col - 1)) continue;
+    const v = parseCells(blk.slice(c, p), sst);
+    if (v.length === col) out[col - 1] = v[col - 1];
+  }
+  return out;
+}
+
 /* ---------- acumuladores ---------- */
 class G {
   constructor(T, n){ this.T = T; this.a = new T(n || 65536); this.n = 0; }
@@ -721,7 +742,7 @@ async function lerDescontos(file){
   progress(label, 'Abrindo o arquivo…', 0, true);
   const { sst, sheets } = await abreXlsx(file, label);
   for (const sh of sheets){
-    let h = null, seen = 0, falta = null;
+    let h = null, quer = null, seen = 0, falta = null;
     const emp = new G(Int32Array), mat = new G(Float64Array), zona = new G(Int32Array), ref = new G(Int16Array), dt = new G(Float64Array),
       log = new G(Float64Array), ano = new G(Int16Array), usr = new G(Int32Array), vav = new G(Float64Array), desc = new G(Float64Array),
       tot = new G(Float64Array), pct = new G(Float64Array), ok = new G(Uint8Array);
@@ -729,13 +750,14 @@ async function lerDescontos(file){
     const st = { linhas: 0, semData: 0, semRef: 0 };
     await streamBlocks(file, sh.entry, '</row>', blk => {
       seen++;
-      const c = parseCells(blk, sst);
+      const c = h ? parseSo(blk, sst, quer) : parseCells(blk, sst);
       if (!h){
         const cols = c.map(norm);
         if (cols.includes('NUM_LOG') && cols.includes('DESCONTO')){
           falta = OBRIG_DESC.filter(n => !cols.includes(n));
           if (falta.length) return false;
           h = {}; cols.forEach((n, i) => { const k = ALIAS_DESC[n]; if (k && h[k] === undefined) h[k] = i; });
+          quer = new Set(Object.values(h));
         } else if (seen > 30) return false;
         return;
       }
@@ -770,15 +792,16 @@ async function lerCadastro(files, chaves, mats){
     const { sst, sheets } = await abreXlsx(file, label);
     const a = { nome: file.name, modificado: file.lastModified, linhas: 0, cruzadas: 0, sups: {}, motivo: '' };
     for (const sh of sheets){
-      let h = null, seen = 0;
+      let h = null, quer = null, seen = 0;
       await streamBlocks(file, sh.entry, '</row>', blk => {
         seen++;
-        const c = parseCells(blk, sst);
+        const c = h ? parseSo(blk, sst, quer) : parseCells(blk, sst);
         if (!h){
           const cols = c.map(norm);
           if (cols.includes('NUM_LIGACAO') && cols.includes('SUPERINTENDENCIA')){
             const pos = n => { const i = cols.indexOf(n); return i < 0 ? undefined : i; };
             h = { mat: pos('NUM_LIGACAO'), chave: pos('CHAVE_LIGACAO'), sup: pos('SUPERINTENDENCIA'), cid: pos('CIDADE'), nome: pos('NOM_CLIENTE') };
+            quer = new Set(Object.values(h));
           } else if (seen > 30) return false;
           return;
         }
@@ -915,7 +938,7 @@ self.onmessage = async ev => {
 </script>
 
 <script>
-const VERSAO_SITE = 'v1.13';
+const VERSAO_SITE = 'v1.14';
 const $ = s => document.querySelector(s);
 $('#versao').textContent = VERSAO_SITE;
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -1023,11 +1046,21 @@ async function lerArquivos(lista, origem){
   const { desc, cad, comp, outros } = separa([...lista]);
   if (!desc.length){ progErro('Nenhum arquivo de descontos encontrado.', 'Coloque a exportação de descontos (.xlsx) na subpasta Descontos e clique em ↻ Atualizar.'); return; }
   if (!cad.length){ progErro('Nenhum arquivo de cadastro encontrado.', 'Coloque os cadastros das superintendências (.xlsx) na subpasta Cadastro e clique em ↻ Atualizar.'); return; }
+  // os mesmos arquivos da base guardada neste navegador (nome, tamanho e data) e a mesma versão do painel: não lê de novo
+  const assinatura = JSON.stringify([VERSAO_SITE, ...[desc, cad, comp].map(l => l.map(f => [f.caminho || f.webkitRelativePath || f.name, f.size, f.lastModified]))]);
   bloqueia(true);
+  let ja = R;
+  if (!ja) try { ja = await idbLoad(); } catch (_) {}        // a página acabou de abrir e a base guardada ainda não entrou
+  if (ja && ja.formato === 1 && ja.meta && ja.meta.assinatura === assinatura){
+    bloqueia(false); prog(false);
+    if (!R) usaBase(ja);
+    toast('Nada mudou na pasta: vale a base já lida.');
+    return;
+  }
   prog(true, 'Lendo os arquivos…', `${desc.length} arquivo(s) de descontos e ${cad.length} de cadastro`, 0);
   try {
     const d = await lerNoWorker(desc, cad, comp);
-    d.meta = { origem, lidoEm: Date.now(), outros, versao: VERSAO_SITE }; d.formato = 1;
+    d.meta = { origem, lidoEm: Date.now(), outros, versao: VERSAO_SITE, assinatura }; d.formato = 1;
     try { await idbSave(d); } catch (_) { toast('A base não pôde ser guardada no navegador; ela vale só enquanto a página estiver aberta.'); }
     prog(false);
     usaBase(d);
@@ -1046,11 +1079,12 @@ function mostraFonte(){
   $('#status').textContent = R ? `Lido em ${localTxt(R.meta.lidoEm)}` : 'Nenhuma base carregada';
 }
 async function coletaXlsx(dir, out, caminho = ''){
+  const partes = [];                                          // consulta tudo junto; a ordem é a da pasta
   for await (const [nome, e] of dir.entries()){
-    if (e.kind === 'file'){
-      if (/\.xlsx$/i.test(nome) && !nome.startsWith('~$')){ const f = await e.getFile(); f.caminho = caminho + nome; out.push(f); }
-    } else await coletaXlsx(e, out, caminho + nome + '/');
+    if (e.kind !== 'file'){ const sub = []; partes.push(coletaXlsx(e, sub, caminho + nome + '/').then(() => sub)); }
+    else if (/\.xlsx$/i.test(nome) && !nome.startsWith('~$')) partes.push(e.getFile().then(f => { f.caminho = caminho + nome; return [f]; }));
   }
+  for (const p of await Promise.all(partes)) out.push(...p);
 }
 async function lePasta(h){
   if (rodando) return;
